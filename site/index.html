@@ -139,7 +139,8 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 .vote-hint { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); margin: 0; }
 .w { border-radius: 3px; cursor: pointer; transition: background-color 0.12s, box-shadow 0.12s; }
 .w:hover { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; }
-.w.on { background: var(--accent); box-shadow: 0 0 0 2px var(--accent); color: var(--bg); }
+/* While audio plays, the whole line being read is highlighted (Adam's choice over word by word). */
+.w.ln { background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent-soft); border-radius: 0; }
 .seg.live .seg-no { color: var(--accent); }
 .follow { font-family: var(--font-mono); font-size: 0.75rem; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
 .follow[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
@@ -909,7 +910,18 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
     root.querySelectorAll(".w").forEach(sp => spans.set(sp.dataset.p + ":" + sp.dataset.t, sp));
     const T = b.timing.map(([p, t, st, en]) => ({ sp: spans.get(p + ":" + t), st, en })).filter(x => x.sp);
     T.forEach(x => x.sp.addEventListener("click", () => { audio.currentTime = x.st / 1000; audio.play().catch(() => {}); }));
-    let on = null, raf = 0;
+    let on = null, raf = 0, line = [];
+    // The words on the same screen line as w (same paragraph, same top edge).
+    const lineOf = (w) => {
+      const top = w.offsetTop;
+      return Array.from(w.parentNode.querySelectorAll(".w")).filter(x => Math.abs(x.offsetTop - top) < 4);
+    };
+    const setLine = (w) => {
+      if (w && line.includes(w)) return;
+      line.forEach(x => x.classList.remove("ln"));
+      line = w ? lineOf(w) : [];
+      line.forEach(x => x.classList.add("ln"));
+    };
     const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
     const find = (ms) => { let lo = 0, hi = T.length - 1, ans = -1; while (lo <= hi) { const mid = (lo + hi) >> 1; if (T[mid].st <= ms) { ans = mid; lo = mid + 1; } else hi = mid - 1; } return ans; };
     const paint = () => {
@@ -919,6 +931,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
       if (hit !== on) {
         if (on) { on.classList.remove("on"); const s0 = on.closest(".seg"); if (s0) s0.classList.remove("live"); }
         on = hit;
+        setLine(on);
         if (on) {
           on.classList.add("on");
           const s1 = on.closest(".seg"); if (s1) s1.classList.add("live");
@@ -941,7 +954,10 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
     audio.addEventListener("pause", onPause);
     audio.addEventListener("seeked", paint);
     audio.addEventListener("ended", onPause);
-    stopSync = () => { cancelAnimationFrame(raf); audio.pause(); audio.removeEventListener("play", onPlay); audio.removeEventListener("pause", onPause); };
+    // A resize or rotation rewraps the lines: recompute on the next word.
+    const onResize = () => { const w = on; line.forEach(x => x.classList.remove("ln")); line = []; if (w) setLine(w); };
+    window.addEventListener("resize", onResize);
+    stopSync = () => { cancelAnimationFrame(raf); window.removeEventListener("resize", onResize); line.forEach(x => x.classList.remove("ln")); line = []; audio.pause(); audio.removeEventListener("play", onPlay); audio.removeEventListener("pause", onPause); };
   }
 
   // Where an item came from: "gmail", "web" or "both" (set by the run; older briefs are inferred from the source).
