@@ -38,6 +38,18 @@ Usage:
       (paragraphs + word timings + voice + credits) and audio/full-<key>-<engine>.mp3, and a
       merged out/saved/used.json. Prints the Artifact "files" map as JSON (last stdout line).
 
+  python3 saved.py missing BRIEF_JSON [BRIEF_JSON ...]
+      Catch-up check: prints a JSON list of the keys of saved-article items in these briefs
+      that have no full-article audio (no "full", or no version with audio).
+  python3 saved.py refetch USED_JSON KEY,KEY,... [LINKS_JSON]
+      Catch-up: downloads those already-used articles again (same as fetch, NEED_LINKS and
+      LINKS_JSON included) and writes ONLY them to saved/new.json, so render can make their
+      missing full audio. Keys stay the same (they come from the Dropbox file id).
+  python3 saved.py attach BRIEF_JSON [OUT_DIR]
+      Catch-up: adds "full" (the "Listen to the full article" button) to every saved item in
+      the brief whose OUT_DIR/briefs/full/<key>.json now exists (default OUT_DIR "out"),
+      editing the brief JSON in place. Everything else (audio, word timings) is untouched.
+
 A brief item links to its article with "saved": "<key>" (see RUNBOOK step 2c).
 """
 import hashlib
@@ -461,10 +473,73 @@ def cmd_mark(used_path):
     print(json.dumps(write_used(arts, used_path)))
 
 
+def has_audio(item):
+    full = item.get("full") or {}
+    return bool(full.get("src")) and any(v.get("src") or ("note" not in v and v.get("seconds"))
+                                         for v in full.get("versions") or [])
+
+
+def cmd_missing(paths):
+    keys = []
+    for p in paths:
+        with open(p, encoding="utf-8") as fh:
+            brief = json.load(fh)
+        keys += [it["saved"] for it in brief.get("items", [])
+                 if it.get("saved") and not has_audio(it) and it["saved"] not in keys]
+    print(json.dumps(keys))
+
+
+def cmd_attach(brief_path, out="out"):
+    with open(brief_path, encoding="utf-8") as fh:
+        brief = json.load(fh)
+    n = 0
+    for item in brief.get("items", []):
+        full = os.path.join(out, "briefs", "full", f"{item.get('saved')}.json") if item.get("saved") else ""
+        if not (full and os.path.exists(full)):
+            continue
+        with open(full, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        share = (item.get("full") or {}).get("share")
+        item["full"] = {"src": f"briefs/full/{item['saved']}.json", "words": doc.get("words"),
+                        "versions": [{k: v[k] for k in ("kind", "engine", "voice", "voice_name", "model",
+                                                         "credits", "credits_estimated", "seconds", "note", "sample")
+                                      if k in v} for v in doc.get("versions", [])]}
+        if share:
+            item["full"]["share"] = share
+        n += 1
+    with open(brief_path, "w", encoding="utf-8") as fh:
+        json.dump(brief, fh, ensure_ascii=False, indent=1)
+    print(f"attached full audio to {n} items in {brief_path}")
+
+
+def cmd_refetch(used_path, keys_csv, links_path=""):
+    keys = {k.strip() for k in keys_csv.split(",") if k.strip()}
+    used = [u for u in read_used(used_path) if u.get("key") not in keys]
+    tmp = os.path.join(SAVED_DIR, "used-minus-refetch.json")
+    os.makedirs(SAVED_DIR, exist_ok=True)
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(used, fh)
+    cmd_fetch(tmp, links_path)
+    with open(os.path.join(SAVED_DIR, "new.json"), encoding="utf-8") as fh:
+        arts = [a for a in json.load(fh) if a["key"] in keys]
+    write_new(arts)
+    gone = keys - {a["key"] for a in arts}
+    if gone:
+        print("NOT FOUND (article file gone or now a bad capture): " + ", ".join(sorted(gone)))
+
+
 if __name__ == "__main__":
-    if len(sys.argv) < 2 or sys.argv[1] not in ("fetch", "parse", "render", "mark"):
+    if len(sys.argv) < 2 or sys.argv[1] not in ("fetch", "parse", "render", "mark", "missing", "refetch", "attach"):
         sys.exit(__doc__)
-    if sys.argv[1] == "fetch":
+    if sys.argv[1] == "attach":
+        cmd_attach(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "out")
+    elif sys.argv[1] == "missing":
+        cmd_missing(sys.argv[2:])
+    elif sys.argv[1] == "refetch":
+        if len(sys.argv) < 4:
+            sys.exit("refetch needs USED_JSON KEY,KEY,... [LINKS_JSON]")
+        cmd_refetch(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "")
+    elif sys.argv[1] == "fetch":
         cmd_fetch(sys.argv[2] if len(sys.argv) > 2 else "", sys.argv[3] if len(sys.argv) > 3 else "")
     elif sys.argv[1] == "mark":
         cmd_mark(sys.argv[2] if len(sys.argv) > 2 else "")

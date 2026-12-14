@@ -367,6 +367,29 @@ shows the button when an item has
 - Never skip the alerts: if 8b or 8c still fails after one retry, send them anyway and say in
   the summary which saved articles are missing full audio or a share link.
 
+## 8e. Catch-up: saved articles still missing full audio (EVERY run, last step before 9)
+A run can stop before step 8b finishes (8 articles once took longer than the run had, Dec 10),
+which leaves "Listen to the full article" missing for good. Every run (scheduled, on-demand,
+saved-only and repair) fixes up to 3 such articles at the end, oldest brief first.
+- Read with `Artifact` action `read` (`path`) every brief JSON from the last 14 days that has
+  saved articles (index entries with `kind` "saved" or `saved` > 0). Then
+  `python3 saved.py missing <those files>` prints the keys with no full audio. None: done.
+- Take the first 3 keys that all sit in ONE brief (the oldest brief that has any). With the
+  page's `saved/used.json` read locally: `python3 saved.py refetch <used.json> KEY,KEY,KEY`
+  (on `NEED_LINKS ...`, get the links with the Dropbox connector's `download_link` exactly as
+  in step 2c and run it again with the links JSON). Keys it prints as NOT FOUND are skipped.
+- Read the full-article voice mode (step 8b's ArtifactData read), then
+  `python3 saved.py render <the brief's audio.voice> <mode> <used.json>` (repeat on PARTIAL,
+  as in 8b).
+- Copy that brief's JSON (the one you read) to `out/briefs/<id>.json`, then
+  `python3 saved.py attach out/briefs/<id>.json` (adds the "Listen to the full article"
+  button to the caught-up items; the brief's own audio and word timings stay as they are),
+  then `python3 share.py out/briefs/<id>.json` (share links for any still without one), and
+  publish `briefs/<id>.json` plus every file render printed. Do not rebuild the brief with
+  build_digest.py and do not touch `briefs/index.json`. No alerts.
+- Say in the step 9 summary how many were caught up and how many are still waiting.
+- If anything here fails, leave the brief as it was; the next run tries again.
+
 ## 9. Finish
 This summary is what Adam's phone alert shows, so its first line must be "AI digest
 ready:" plus the top 2 stories in a few words. Then reply with a one-paragraph summary that
