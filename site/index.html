@@ -216,6 +216,13 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 .full-btn svg { width: 14px; height: 14px; fill: currentColor; }
 .full-btn:disabled { opacity: 0.6; cursor: progress; }
 .full-meta { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); }
+/* "Make the full audio": on saved articles that ended up without full-article audio. */
+.mkaudio { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.mkaudio[hidden] { display: none; }
+.mkaudio button { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 0.75rem; padding: 7px 13px; border-radius: 999px; border: 1px dashed var(--saved); background: transparent; color: var(--saved); cursor: pointer; }
+.mkaudio button:disabled { opacity: 0.6; cursor: progress; }
+.mkaudio .mk-msg { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); }
+.mkaudio .mk-msg.err { color: var(--wild); }
 .share-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .share-btn { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 0.75rem; padding: 7px 13px; border-radius: 999px; border: 1px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; }
 .share-btn svg { width: 14px; height: 14px; fill: currentColor; }
@@ -534,6 +541,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
           lb.addEventListener("click", () => renderArticle(r.brief, r.n, it, null, primeAudio()));
           act.append(lb);
         }
+        if (needsAudio(it)) card.append(makeAudioRow(r.brief, it));
         const open = el("button", "open", "Open in brief"); open.type = "button";
         open.addEventListener("click", () => openItem(idOf(r.entry), r.n + 1));
         act.append(open);
@@ -597,6 +605,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
         listen.addEventListener("click", () => renderArticle(f.brief, f.n, item, null, primeAudio()));
         act.append(listen);
       }
+      if (f && needsAudio(item)) card.append(makeAudioRow(f.brief, item));
       if (f) {
         const open = el("button", "open", "Open in brief"); open.type = "button";
         open.addEventListener("click", () => openItem(idOf(f.brief), f.n + 1));
@@ -1131,6 +1140,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
         body.append(el("span", "full-meta", mins + (item.full.words ? item.full.words.toLocaleString() + " words · " : "") + (vs.length ? vs.map(versionLabel).join(" / ") : "audio unavailable")));
         if (item.full.share) body.append(shareRow(item.full.share, item.title));
       }
+      if (needsAudio(item)) body.append(makeAudioRow(b, item));
       const links = el("div", "links");
       (item.urls || []).forEach((u) => {
         const url = typeof u === "string" ? u : u.url;
@@ -1283,6 +1293,93 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
     }
   }
 
+  // "Make the full audio" (RUNBOOK section 0c): a saved article whose full-article audio was
+  // never made (a run ran out of time, a capture failed) gets a button that starts a small run
+  // for it. Requests live in the db (collection audio_requests, one doc per article key) so the
+  // button shows "Queued" on every device, and a run already going picks up later taps.
+  const hasFullAudio = (it) => !!(it && it.full && it.full.src && (it.full.versions || []).some(v => !v.note && (v.seconds || v.src)));
+  const needsAudio = (it) => !!(it && it.saved && !hasFullAudio(it));
+  const audioReqs = new Map();
+  let lastAudioFire = 0;
+  function paintAudioRows() {
+    document.querySelectorAll(".mkaudio").forEach((row) => {
+      row.hidden = !mcp;
+      const r = audioReqs.get(row.dataset.key);
+      const btn = row.querySelector("button"), msg = row.querySelector(".mk-msg");
+      if (row.dataset.busy) return;
+      const fresh = r && r.status !== "failed" && Date.now() - Date.parse(r.at || 0) < 3 * 3600 * 1000;
+      btn.disabled = !!fresh;
+      btn.querySelector("span").textContent = fresh ? "Full audio queued" : "Make the full audio";
+      msg.classList.toggle("err", !!(r && r.status === "failed"));
+      msg.textContent = !r ? "No full-article audio yet."
+        : r.status === "failed" ? "Last try failed" + (r.why ? ": " + r.why : "") + ". Tap to try again."
+        : fresh ? "Asked at " + etTime(new Date(r.at)) + ". It appears here in about 10 to 20 minutes." : "Asked earlier but it never arrived. Tap to try again.";
+    });
+  }
+  function makeAudioRow(brief, item) {
+    const row = el("div", "mkaudio"); row.dataset.key = item.saved; row.hidden = !mcp;
+    const btn = el("button"); btn.type = "button"; btn.id = "mkaudio-" + item.saved;
+    btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" width="14" height="14" fill="currentColor"><path d="M12 3v10.6A4 4 0 1 0 14 17V7h4V3z"/></svg><span>Make the full audio</span>';
+    const msg = el("span", "mk-msg");
+    btn.addEventListener("click", () => requestAudio(idOf(brief), item, row));
+    row.append(btn, msg);
+    setTimeout(paintAudioRows, 0);
+    return row;
+  }
+  async function requestAudio(bid, item, row) {
+    const btn = row.querySelector("button"), msg = row.querySelector(".mk-msg");
+    btn.disabled = true; row.dataset.busy = "1"; msg.classList.remove("err"); msg.textContent = "Starting…";
+    const now = new Date();
+    const req = { briefId: bid, title: item.title || "", status: "queued", at: now.toISOString() };
+    try { if (db) await db.collection("audio_requests").doc(item.saved).set(req); } catch (e) {}
+    audioReqs.set(item.saved, req);
+    try {
+      // One run handles every queued article: a second tap within a few minutes only queues it.
+      if (Date.now() - lastAudioFire > 4 * 60 * 1000) {
+        await mcp.callTool("Claude Code Remote", "fire_trigger", {
+          trigger_id: TRIGGER_ID,
+          text: "FULL AUDIO MODE. Adam tapped 'Make the full audio' on the digest page at " + etTime(now) + ". Brief id: " + bid + ". Saved article key: " + item.saved + " (" + (item.title || "") + "). Follow section 0c of RUNBOOK.md: make the full-article audio for this article and any other queued in audio_requests. Do NOT fetch newsletters or make a new brief."
+        });
+        lastAudioFire = Date.now();
+      }
+      delete row.dataset.busy; paintAudioRows();
+      watchAudio(bid);
+    } catch (e) {
+      delete row.dataset.busy;
+      const code = e && e.code;
+      audioReqs.set(item.saved, { ...req, status: "failed", why: code === "server_not_connected" || code === "needs_reauth" ? "reconnect Claude Code Remote in claude.ai Settings, Connectors" : (code || "couldn't start") });
+      try { if (db) await db.collection("audio_requests").doc(item.saved).set(audioReqs.get(item.saved)); } catch (e2) {}
+      paintAudioRows();
+    }
+  }
+  // Re-open the brief when its audio lands (checked every minute for up to 40 minutes).
+  const audioWatch = new Map();
+  function watchAudio(bid) {
+    if (audioWatch.has(bid)) return;
+    const started = Date.now();
+    audioWatch.set(bid, setInterval(async () => {
+      if (Date.now() - started > 40 * 60 * 1000) { clearInterval(audioWatch.get(bid)); audioWatch.delete(bid); return; }
+      try {
+        const b = await getJSON("briefs/" + bid + ".json");
+        const waiting = [...audioReqs.entries()].filter(([, r]) => r.briefId === bid && r.status === "queued").map(([k]) => k);
+        const done = b.items.filter(it => waiting.includes(it.saved) && hasFullAudio(it));
+        if (!done.length) return;
+        if (waiting.every(k => done.some(it => it.saved === k))) { clearInterval(audioWatch.get(bid)); audioWatch.delete(bid); }
+        if (viewing === "briefs" && currentBrief && idOf(currentBrief) === bid && !(currentAudio && !currentAudio.paused)) renderBrief(b);
+        else if (viewing === "saved") renderSaved();
+      } catch (e) {}
+    }, 60000));
+  }
+  (async () => {
+    for (let i = 0; i < 20 && !db; i++) await new Promise(r => setTimeout(r, 250));
+    if (!db) return;
+    db.collection("audio_requests").onSnapshot((snap) => {
+      audioReqs.clear();
+      snap.docs.forEach(d => audioReqs.set(d.id, d.data()));
+      paintAudioRows();
+    }, () => {});
+  })();
+
   // Saved articles now: a brief with only Adam's new saved articles (RUNBOOK section 0b).
   // It does not read newsletters and does not move the daily brief's newsletter window.
   async function requestSaved() {
@@ -1366,6 +1463,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
     $("#gen-btn").addEventListener("click", requestBrief);
     $("#saved-btn").addEventListener("click", requestSaved);
     document.querySelectorAll("[data-fix]").forEach(n => { n.hidden = false; });
+    paintAudioRows();
   })();
 
   // Voice picker. Samples live under voices/; the pick is saved to the page's db (control/voice)

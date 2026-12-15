@@ -63,6 +63,29 @@ discovery or WebSearch, do not read votes or topics, and do not change other bri
   publish, then 8d (the alerts, once both are on the page).
 - Finish with "Saved-only brief <id>: <n> articles" plus audio status and credits used.
 
+## 0c. Full-audio mode ("Make the full audio")
+If the run text starts with "FULL AUDIO MODE", Adam tapped "Make the full audio" on a saved
+article that has no full-article audio. Do ONLY this section, then stop. Do not fetch
+newsletters, do not run discovery, do not make a new brief, do not change other briefs.
+- `pip install -q -r requirements.txt`. `Artifact` action `read` on the page, then read
+  `briefs/index.json` and `saved/used.json` with `path`.
+- The articles to do: the key in the run text, plus every doc in the page's
+  `audio_requests` collection (`ArtifactData` action `list`) whose `status` is `queued`.
+  Each doc id is an article key and its `briefId` says which brief it is in.
+- Do them brief by brief, all keys of a brief at once (no limit of 3 here), exactly as in
+  step 8e from "`python3 saved.py refetch`" on: refetch, render (repeat on PARTIAL), copy the
+  brief JSON to `out/briefs/<id>.json`, `saved.py attach`, `share.py`, publish
+  `briefs/<id>.json` plus every file render printed.
+- After each brief is published, set each of its docs with `ArtifactData` action `set`
+  (`collection` = `audio_requests`, `doc_id` = the key; read it first and pass `if_version`)
+  to `{"briefId": ..., "title": ..., "status": "done", "at": "<UTC now>"}`. For a key that
+  refetch printed as NOT FOUND or that failed, set `"status": "failed"` and a short `"why"` in
+  plain words (e.g. "the Mac's copy of this article is gone; share it again"). The page shows it.
+- Before stopping, list `audio_requests` once more and do any new `queued` ones (Adam may
+  have tapped more while this ran).
+- No ntfy alert and no PushNotification. Finish with one line: "Full audio: <n> made,
+  <m> failed (<why>)".
+
 ## 1. Work out the window (state lives on the digest page, no state files)
 The digest page is https://claude.ai/artifact/F5KSHeyUzh53AbRktU8ozy (a private claude.ai Artifact Adam owns).
 - `Artifact` action `read` with `url` = the page (required before you can republish it).
