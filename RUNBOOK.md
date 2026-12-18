@@ -287,6 +287,15 @@ Adam does not want email: the Gmail connector wraps every link in a Google redir
   listing.txt`. Add every entry of the JSON map it prints last (`"media/...mp4": null`, video
   copies from briefs over 21 days old) to the `files` of this publish. Mention a WARNING line
   in the step 9 summary.
+- Old audio (Adam's rule, 2026-12-18; the page filled up on Dec 17): audio older than 30 days
+  leaves the page. `python3 archive_audio.py plan <index.json>` prints the brief JSONs to
+  read; read them (Artifact `read`, `paths`, `out_dir` = `arch`), then
+  `python3 archive_audio.py files arch` prints the full-article JSONs to read into `arch` too,
+  then `python3 archive_audio.py run arch`. Brief MP3s are just removed (the text stays; the
+  page says "Audio removed after 30 days"); full-article MP3s are removed and the page links
+  to the article's Dropbox share folder, which keeps its text, PDF and audio. Add every entry
+  of the JSON map it prints last (edited JSONs, and the MP3s set to null) to the `files` of
+  this publish. Never skip this: a full page means no audio for the new brief.
 - Republish the page with the `Artifact` tool, action `publish`:
   `url` = https://claude.ai/artifact/F5KSHeyUzh53AbRktU8ozy, `file_path` = `site/index.html` from this repo, and `files` =
   `{"briefs/index.json": "out/briefs/index.json", "briefs/<id>.json": "out/briefs/<id>.json",

@@ -774,6 +774,17 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
     const box = el("section", "player");
     box.setAttribute("aria-label", "Audio");
     const src = b.audio && b.audio.src;
+    // Audio older than 30 days leaves the page (it holds at most 256 MB; archive_audio.py).
+    if (b.audio && (b.audio.archived || b.audio.removed)) {
+      const p = el("p", "audio-missing");
+      if (b.audio.archived) {
+        p.append(document.createTextNode(b.kind === "article" ? "This article's audio is kept in Dropbox, with its text and PDF. " : "This audio is archived in Dropbox. "));
+        const a = el("a", "dropbox", "Open it in Dropbox"); a.href = b.audio.archived; a.target = "_blank"; a.rel = "noopener";
+        p.append(a);
+      } else p.textContent = "Audio removed after 30 days to save space. The full text is below.";
+      box.append(p);
+      return box;
+    }
     if (!src) {
       box.append(el("p", "audio-missing", b.audio && b.audio.note ? b.audio.note : "No audio for this brief."));
     } else {
@@ -1077,7 +1088,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
       stopSync(); currentAudio = null;
       vers.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x.dataset.src === v.src ? "true" : "false"));
       const pseudo = { kind: "article", listenKey: "full-" + (item.saved || ""), paras: (doc.paragraphs || []).length, items: [], timing: v.timing,
-        audio: { src: v.src, voice: v.voice, label: versionLabel(v) } };
+        audio: { src: v.src, voice: v.voice, label: versionLabel(v), archived: v.archived } };
       const box = renderPlayer(pseudo, pre);
       holder.replaceChildren(box);
       if ("IntersectionObserver" in window) new IntersectionObserver(([e]) => box.classList.toggle("stuck", !e.isIntersecting && e.boundingClientRect.top < 0)).observe(sentinel);
