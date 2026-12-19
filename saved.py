@@ -138,7 +138,9 @@ def parse(text):
     if " - " in meta["source"]:
         head, _, pub = meta["source"].rpartition(" - ")
         simple = lambda t: re.sub(r"[^a-z0-9]", "", t.lower().replace("the ", ""))
-        if head and simple(pub) and simple(pub) == simple(meta["title"]):
+        a, b = simple(pub), simple(meta["title"])
+        # Screen reading can drop a letter ("WIRE" for "WIRED"), so a close prefix counts too.
+        if head and a and b and (a == b or (min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a)))):
             meta["title"], meta["source"] = head.strip(), pub.strip()
     # Title and Source both "<Headline> - <Publication>" (e.g. "... Survivors Like Me - GQ").
     if " - " in meta["title"] and meta["source"] == meta["title"]:
