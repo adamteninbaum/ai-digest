@@ -126,12 +126,24 @@ def parse(text):
         if sep and k.strip().lower() in meta:
             meta[k.strip().lower()] = v.strip()
     paras = [" ".join(p.split()) for p in re.split(r"\n\s*\n", body) if p.strip()]
+    # When the Apple News sidebar is open on the Mac, its menu names come along with the story
+    # (Library, Saved Recipes, Shared with You...). Drop those lines and keep the story. A
+    # capture that was ONLY menus is then too short and bad_capture() rejects it.
+    paras = strip_sidebar(paras)
+    # The sidebar's search box can also land in the Title ("Search The Economist").
+    if re.match(r"(?i)search\s+\S", meta["title"]) and " - " in meta["source"]:
+        meta["title"] = re.sub(r"(?i)^search\s+", "", meta["title"]).strip()
     # Sometimes the capture puts the publication in Title and "<Headline> - <Publication>" in
     # Source (e.g. Title: The Economist / Source: Humanoid robots are coming - The Economist).
     if " - " in meta["source"]:
         head, _, pub = meta["source"].rpartition(" - ")
         simple = lambda t: re.sub(r"[^a-z0-9]", "", t.lower().replace("the ", ""))
         if head and simple(pub) and simple(pub) == simple(meta["title"]):
+            meta["title"], meta["source"] = head.strip(), pub.strip()
+    # Title and Source both "<Headline> - <Publication>" (e.g. "... Survivors Like Me - GQ").
+    if " - " in meta["title"] and meta["source"] == meta["title"]:
+        head, _, pub = meta["title"].rpartition(" - ")
+        if head and 0 < len(pub) <= 40:
             meta["title"], meta["source"] = head.strip(), pub.strip()
     # The capture repeats the title as the first body paragraph; drop it (the page shows the title).
     if paras and meta["title"] and paras[0].lower() == meta["title"].lower():
@@ -149,6 +161,27 @@ APP_CHROME = ("saved stories", "saved recipes", "shared with you", "history", "f
               "keep up with your news", "get notifications about important stories", "not now", "library")
 
 
+def strip_sidebar(paras):
+    out = []
+    for p in paras:
+        low = p.strip().lower().strip(".:")
+        if low in APP_CHROME or re.fullmatch(r"(?i)(search\s+.{1,40}|news\+.{0,30})", p.strip()):
+            continue
+        # A menu name glued to the next line ("Saved Recipes Robots, retirees and a revolution").
+        for c in sorted(APP_CHROME, key=len, reverse=True):
+            if low.startswith(c + " ") and len(p) > len(c) + 3:
+                p = p[len(c):].strip()
+                break
+        out.append(p)
+    # Sidebar channel lists ("POLITICO", "Slate", "World politics", "Tech") sit above the story:
+    # before the first real paragraph, drop lines of 1 to 3 words. Also drop "3h ago 1w ago"
+    # timestamp rows from the "more stories" widgets anywhere in the capture.
+    first = next((i for i, p in enumerate(out) if len(p.split()) >= 25), len(out))
+    out = [p for i, p in enumerate(out) if not (i < first and len(p.split()) <= 3)]
+    out = [p for p in out if len(re.findall(r"\b\d+[mhdw] ago\b", p)) < 2]
+    return out
+
+
 def bad_capture(meta, paras):
     """A reason string when the capture is not a real article, else ''."""
     words = sum(len(p.split()) for p in paras)
@@ -159,7 +192,7 @@ def bad_capture(meta, paras):
     if chrome >= 3:
         return f"looks like Apple News menus, not an article ({chrome} menu lines)"
     if words < 120:
-        return f"too short to be the article ({words} words)"
+        return f"too short to be the article ({words} words; Apple News menus or a cut-off capture)"
     return ""
 
 
